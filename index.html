@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kalo AI - Studio créatif (Cloudflare + Hugging Face)</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Outfit', sans-serif; }
+    body.light { --bg-gradient: linear-gradient(135deg, #f8f9ff 0%, #eef2ff 100%); --surface: rgba(255,255,255,0.8); --text-primary: #1f2937; }
+    body.dark { --bg-gradient: linear-gradient(135deg, #0a0a0f 0%, #111427 100%); --surface: rgba(20,20,40,0.6); --text-primary: #e2e0f0; }
+    body { background: var(--bg-gradient); color: var(--text-primary); transition: 0.3s; }
+    .tool-grid-item { background: var(--surface); backdrop-filter: blur(10px); border: 1px solid rgba(139,92,246,0.2); border-radius: 1rem; }
+    .glow-border { border: 1px solid rgba(139,92,246,0.2); }
+    .tab-active { background: rgba(139,92,246,0.2); border-color: #8b5cf6; color: #c4b5fd; }
+    .toast-msg { position: fixed; bottom: 20px; right: 20px; background: #1e1b4b; color: white; padding: 10px 16px; border-radius: 8px; z-index: 9999; transform: translateY(100px); opacity: 0; transition: 0.3s; max-width: 80%; word-break: break-word; }
+    .toast-msg.show { transform: translateY(0); opacity: 1; }
+    .suggestion-pill { display: inline-block; background: rgba(139,92,246,0.2); border-radius: 9999px; padding: 4px 12px; font-size: 12px; cursor: pointer; transition: 0.2s; }
+    .suggestion-pill:hover { background: rgba(139,92,246,0.4); }
+    .api-badge { background: rgba(16,185,129,0.2); border-radius: 6px; padding: 2px 8px; font-size: 10px; }
+    .upload-area { border: 2px dashed rgba(139,92,246,0.4); border-radius: 1rem; padding: 1rem; text-align: center; cursor: pointer; transition: 0.2s; }
+    .upload-area:hover { border-color: #8b5cf6; background: rgba(139,92,246,0.1); }
+  </style>
+</head>
+<body class="h-full overflow-auto dark" id="appBody">
+  <div id="toast" class="toast-msg"></div>
+  <div class="max-w-6xl mx-auto px-6 py-8">
+    <!-- En-tête -->
+    <div class="flex justify-between items-center mb-8">
+      <div class="flex items-center gap-2">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center font-bold text-white text-lg">K</div>
+        <span class="text-xl font-bold bg-gradient-to-r from-purple-600 to-indigo-600 bg-clip-text text-transparent">Kalo AI</span>
+        <span class="api-badge ml-2">☁️ Cloudflare + 🤗 Hugging Face</span>
+      </div>
+      <button id="themeToggle" class="p-2 rounded-full bg-gray-200 dark:bg-gray-800">🌙</button>
+    </div>
+
+    <!-- Identifiants Cloudflare (pré-remplis) -->
+    <div class="tool-grid-item rounded-xl p-5 mb-6">
+      <h3 class="text-sm font-semibold mb-3">🔐 Configuration Cloudflare (txt2img)</h3>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div><label class="block text-xs text-gray-500 mb-1">Account ID</label><input type="text" id="cfAccountId" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2 text-sm" value="57c694c7e6093d7246440ff515731511"></div>
+        <div><label class="block text-xs text-gray-500 mb-1">API Token (Bearer)</label><input type="password" id="cfApiToken" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2 text-sm" value="cfut_fm0iZrQiHES1FcL1HFE8r8cpDS7OkNY0mnFnZ7b62c51b6a3"></div>
+      </div>
+      <button id="saveCfCredentials" class="mt-3 px-4 py-1.5 bg-purple-600 text-white rounded-lg text-sm">✅ Enregistrer</button>
+      <p class="text-xs text-gray-400 mt-2">💡 Vos identifiants restent dans votre navigateur. Les autres outils (img2img, upscale, remove-bg) utilisent des API Hugging Face gratuites.</p>
+    </div>
+
+    <!-- Sélecteur de mode -->
+    <div class="flex flex-wrap gap-2 mb-6">
+      <button data-mode="txt2img" class="mode-tab px-4 py-2 rounded-lg border border-purple-800/30 text-sm tab-active">📝 Texte → Image</button>
+      <button data-mode="img2img" class="mode-tab px-4 py-2 rounded-lg border border-purple-800/30 text-sm">🖼️ Image → Image</button>
+      <button data-mode="upscale" class="mode-tab px-4 py-2 rounded-lg border border-purple-800/30 text-sm">🔍 Upscale (x4)</button>
+      <button data-mode="removebg" class="mode-tab px-4 py-2 rounded-lg border border-purple-800/30 text-sm">✂️ Remove BG</button>
+      <button data-mode="variation" class="mode-tab px-4 py-2 rounded-lg border border-purple-800/30 text-sm">🎭 Variations</button>
+    </div>
+
+    <div class="grid lg:grid-cols-5 gap-6">
+      <!-- Panneau gauche -->
+      <div class="lg:col-span-2 space-y-4">
+        <div class="tool-grid-item rounded-xl p-5">
+          <div id="txt2imgPanel">
+            <label class="block text-sm font-medium mb-2">📝 Prompt (français, arabe, anglais, fautes)</label>
+            <textarea id="genPrompt" rows="3" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-3 text-sm" placeholder="Ex: un chat qui flotte dans l'espace avec un arc-en-ciel"></textarea>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <span class="suggestion-pill" onclick="setPrompt('Forêt magique avec des champignons lumineux et des fées')">🧚 Forêt magique</span>
+              <span class="suggestion-pill" onclick="setPrompt('قط أحمر يرقص على القمر')">🐱 Chat arabe</span>
+              <span class="suggestion-pill" onclick="setPrompt('A red cat dancing on the moon')">🌙 Chat anglais</span>
+              <span class="suggestion-pill" onclick="setPrompt('un paysage de ruoge coucher de soleil')">🌅 Fautes (ruoge)</span>
+            </div>
+          </div>
+          <div id="img2imgPanel" style="display:none;">
+            <label class="block text-sm font-medium mb-2">🖼️ Image source</label>
+            <div id="img2imgDrop" class="upload-area" onclick="document.getElementById('img2imgFile').click()">
+              <i data-lucide="upload" class="w-8 h-8 mx-auto text-purple-400"></i>
+              <p class="text-xs mt-1">Cliquez ou déposez une image</p>
+              <img id="img2imgPreview" class="mt-2 max-h-32 mx-auto rounded hidden">
+            </div>
+            <input type="file" id="img2imgFile" accept="image/*" class="hidden">
+            <label class="block text-sm font-medium mt-4 mb-2">Prompt (optionnel)</label>
+            <textarea id="img2imgPrompt" rows="2" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2 text-sm" placeholder="Transformez cette image en..."></textarea>
+          </div>
+          <div id="upscalePanel" style="display:none;">
+            <label class="block text-sm font-medium mb-2">📷 Image à upscaler (x4)</label>
+            <div id="upscaleDrop" class="upload-area" onclick="document.getElementById('upscaleFile').click()">
+              <i data-lucide="maximize" class="w-8 h-8 mx-auto text-purple-400"></i>
+              <p class="text-xs mt-1">Cliquez ou déposez une image</p>
+              <img id="upscalePreview" class="mt-2 max-h-32 mx-auto rounded hidden">
+            </div>
+            <input type="file" id="upscaleFile" accept="image/*" class="hidden">
+          </div>
+          <div id="removebgPanel" style="display:none;">
+            <label class="block text-sm font-medium mb-2">🎨 Image pour suppression d'arrière-plan</label>
+            <div id="removebgDrop" class="upload-area" onclick="document.getElementById('removebgFile').click()">
+              <i data-lucide="scissors" class="w-8 h-8 mx-auto text-purple-400"></i>
+              <p class="text-xs mt-1">Cliquez ou déposez une image</p>
+              <img id="removebgPreview" class="mt-2 max-h-32 mx-auto rounded hidden">
+            </div>
+            <input type="file" id="removebgFile" accept="image/*" class="hidden">
+          </div>
+          <div id="variationPanel" style="display:none;">
+            <label class="block text-sm font-medium mb-2">🖼️ Image originale pour variations</label>
+            <div id="variationDrop" class="upload-area" onclick="document.getElementById('variationFile').click()">
+              <i data-lucide="copy" class="w-8 h-8 mx-auto text-purple-400"></i>
+              <p class="text-xs mt-1">Cliquez ou déposez une image</p>
+              <img id="variationPreview" class="mt-2 max-h-32 mx-auto rounded hidden">
+            </div>
+            <input type="file" id="variationFile" accept="image/*" class="hidden">
+            <label class="block text-sm font-medium mt-4 mb-2">Prompt de variation</label>
+            <textarea id="variationPrompt" rows="2" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2 text-sm" placeholder="Ex: style anime, plus lumineux..."></textarea>
+          </div>
+          <div class="mt-4" id="extraParams">
+            <!-- paramètres communs pour txt2img -->
+            <div id="txt2imgParams">
+              <label class="block text-sm font-medium mb-2">🎨 Style preset</label>
+              <select id="stylePreset" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2">
+                <option value="">Aucun</option>
+                <option value="cinematic">Cinématique</option><option value="anime">Anime</option>
+                <option value="photographic">Photographique</option><option value="digital-art">Art numérique</option>
+                <option value="fantasy-art">Fantasy</option><option value="neon-punk">Neon punk</option>
+              </select>
+              <div class="grid grid-cols-2 gap-3 mt-3">
+                <div><label class="text-xs">Largeur</label><select id="genWidth" class="w-full p-2 bg-white dark:bg-black/30 border rounded"><option>1024</option><option>768</option><option>512</option></select></div>
+                <div><label class="text-xs">Hauteur</label><select id="genHeight" class="w-full p-2 bg-white dark:bg-black/30 border rounded"><option>1024</option><option>768</option><option>512</option></select></div>
+              </div>
+              <div class="mt-3"><label class="text-xs">Steps: <span id="stepsVal">30</span></label><input id="stepsSlider" type="range" min="10" max="100" value="30" class="w-full"></div>
+              <div class="mt-3"><label class="text-xs">CFG Scale: <span id="cfgVal">7.5</span></label><input id="cfgSlider" type="range" min="1" max="20" value="7.5" step="0.5" class="w-full"></div>
+            </div>
+            <div id="otherParamsMsg" class="text-center text-gray-500 text-sm py-4 hidden">⚙️ Aucun réglage supplémentaire pour ce mode</div>
+          </div>
+        </div>
+        <button id="genBtn" class="w-full py-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-semibold">✨ Générer</button>
+      </div>
+
+      <!-- Panneau droit : résultat -->
+      <div class="lg:col-span-3">
+        <div id="genOutput" class="rounded-2xl glow-border flex items-center justify-center min-h-[500px] bg-black/20">
+          <div id="genPlaceholder" class="text-center p-8">
+            <i data-lucide="image" class="w-12 h-12 text-purple-400 mx-auto"></i>
+            <p class="text-sm mt-2">L'image apparaîtra ici</p>
+            <p class="text-xs text-purple-500 mt-2">🔥 100k générations/jour via Cloudflare pour txt2img<br>Autres outils via Hugging Face (gratuit)</p>
+          </div>
+          <div id="genLoading" style="display:none;" class="text-center p-8">
+            <div class="w-64 h-64 animate-pulse bg-purple-900/30 rounded-xl mb-4"></div>
+            <p class="text-purple-400">Traitement en cours...</p>
+            <div class="w-48 h-1 bg-purple-900/30 rounded-full mx-auto mt-2 overflow-hidden"><div id="genProgress" class="h-full bg-purple-500 w-0"></div></div>
+          </div>
+          <div id="genResult" style="display:none;" class="p-6 text-center w-full"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ========== GLOBALES ==========
+    let currentMode = "txt2img";
+    let cfAccountId = localStorage.getItem("cfAccountId") || "57c694c7e6093d7246440ff515731511";
+    let cfApiToken = localStorage.getItem("cfApiToken") || "cfut_fm0iZrQiHES1FcL1HFE8r8cpDS7OkNY0mnFnZ7b62c51b6a3";
+    document.getElementById("cfAccountId").value = cfAccountId;
+    document.getElementById("cfApiToken").value = cfApiToken;
+
+    // Données images uploadées
+    let img2imgBase64 = null;
+    let upscaleBase64 = null;
+    let removebgBase64 = null;
+    let variationBase64 = null;
+
+    // ========== TRADUCTION ==========
+    async function translateToEnglish(text) {
+      if (!text.trim()) return text;
+      if (/^[a-zA-Z0-9\s,.!?'"()-]+$/.test(text) && !/[àáâãäçèéêëìíîïñòóôõöùúûüýÿ]/i.test(text)) return text;
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(text)}`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        if (data && data[0] && data[0][0]) return data[0].map(s => s[0]).join('');
+        return text;
+      } catch(e) { return text; }
+    }
+
+    // ========== APPELS API ==========
+    // 1. Cloudflare txt2img
+    async function callCloudflareTxt2img(prompt, negative, width, height, steps, cfg, style) {
+      const model = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
+      const url = `https://api.cloudflare.com/client/v4/accounts/${cfAccountId}/ai/run/${model}`;
+      const payload = {
+        prompt, negative_prompt: negative || "",
+        width: parseInt(width), height: parseInt(height),
+        num_steps: parseInt(steps), guidance: parseFloat(cfg),
+        seed: Math.floor(Math.random() * 1000000)
+      };
+      if (style && style !== "") payload.style_preset = style;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${cfApiToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) { const err = await resp.text(); throw new Error(`Cloudflare: ${err}`); }
+      const data = await resp.json();
+      if (data.result && data.result.image) return `data:image/png;base64,${data.result.image}`;
+      throw new Error("Pas d'image");
+    }
+
+    // 2. Hugging Face img2img (stabilityai/stable-diffusion-2-1)
+    async function callHuggingFaceImg2img(imageBase64, prompt) {
+      const blob = await (await fetch(imageBase64)).blob();
+      const form = new FormData();
+      form.append("inputs", blob);
+      form.append("parameters", JSON.stringify({ prompt: prompt || "transform this image creatively", negative_prompt: "low quality" }));
+      const resp = await fetch("https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-2-1", {
+        method: "POST",
+        headers: { "Content-Type": "multipart/form-data" },
+        body: form
+      });
+      if (!resp.ok) throw new Error(`HuggingFace img2img: ${resp.status}`);
+      const arrayBuffer = await resp.arrayBuffer();
+      const base64 = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+      return `data:image/png;base64,${base64}`;
+    }
+
+    // 3. Upscale via Real-ESRGAN (Hugging Face)
+    async function callHuggingFaceUpscale(imageBase64) {
+      const blob = await (await fetch(imageBase64)).blob();
+      const form = new FormData();
+      form.append("image", blob);
+      const resp = await fetch("https://api-inference.huggingface.co/models/imatag/real-esrgan-4x", {
+        method: "POST",
+        body: form
+      });
+      if (!resp.ok) throw new Error(`Upscale error: ${resp.status}`);
+      const arrayBuffer = await resp.arrayBuffer();
+      const base64 = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+      return `data:image/png;base64,${base64}`;
+    }
+
+    // 4. Remove background (briaai/RMBG-1.4)
+    async function callHuggingFaceRemoveBg(imageBase64) {
+      const blob = await (await fetch(imageBase64)).blob();
+      const form = new FormData();
+      form.append("image", blob);
+      const resp = await fetch("https://api-inference.huggingface.co/models/briaai/RMBG-1.4", {
+        method: "POST",
+        body: form
+      });
+      if (!resp.ok) throw new Error(`RemoveBG error: ${resp.status}`);
+      const arrayBuffer = await resp.arrayBuffer();
+      const base64 = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+      return `data:image/png;base64,${base64}`;
+    }
+
+    // 5. Variations (on utilise Cloudflare txt2img avec le prompt + seed aléatoire + image ? cloudflare ne supporte pas img2img, donc on fait du txt2img avec prompt dérivé)
+    async function callVariation(originalImageBase64, userPrompt) {
+      // Simule une variation en générant une nouvelle image à partir du prompt (faut un prompt textuel)
+      let prompt = userPrompt;
+      if (!prompt) prompt = "Variation créative de cette image, style différent";
+      const translated = await translateToEnglish(prompt);
+      return await callCloudflareTxt2img(translated, "", 768, 768, 30, 7.5, "");
+    }
+
+    // ========== UI ==========
+    function setPrompt(text) { document.getElementById("genPrompt").value = text; }
+
+    // Gestion des panels selon mode
+    function switchMode(mode) {
+      currentMode = mode;
+      document.querySelectorAll(".mode-tab").forEach(btn => btn.classList.remove("tab-active"));
+      document.querySelector(`.mode-tab[data-mode="${mode}"]`).classList.add("tab-active");
+      document.getElementById("txt2imgPanel").style.display = mode === "txt2img" ? "block" : "none";
+      document.getElementById("img2imgPanel").style.display = mode === "img2img" ? "block" : "none";
+      document.getElementById("upscalePanel").style.display = mode === "upscale" ? "block" : "none";
+      document.getElementById("removebgPanel").style.display = mode === "removebg" ? "block" : "none";
+      document.getElementById("variationPanel").style.display = mode === "variation" ? "block" : "none";
+      document.getElementById("txt2imgParams").style.display = mode === "txt2img" ? "block" : "none";
+      document.getElementById("otherParamsMsg").classList.toggle("hidden", mode === "txt2img");
+    }
+
+    // Upload handlers
+    function setupUpload(dropId, fileId, previewId, setBase64Var) {
+      const drop = document.getElementById(dropId);
+      const fileInput = document.getElementById(fileId);
+      const preview = document.getElementById(previewId);
+      const handler = (file) => {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          preview.src = e.target.result;
+          preview.classList.remove("hidden");
+          setBase64Var(e.target.result);
+        };
+        reader.readAsDataURL(file);
+      };
+      fileInput.onchange = (e) => handler(e.target.files[0]);
+      drop.ondragover = (e) => e.preventDefault();
+      drop.ondrop = (e) => {
+        e.preventDefault();
+        handler(e.dataTransfer.files[0]);
+      };
+    }
+    setupUpload("img2imgDrop", "img2imgFile", "img2imgPreview", (v) => img2imgBase64 = v);
+    setupUpload("upscaleDrop", "upscaleFile", "upscalePreview", (v) => upscaleBase64 = v);
+    setupUpload("removebgDrop", "removebgFile", "removebgPreview", (v) => removebgBase64 = v);
+    setupUpload("variationDrop", "variationFile", "variationPreview", (v) => variationBase64 = v);
+
+    // Bouton générer principal
+    document.getElementById("genBtn").onclick = async () => {
+      const btn = document.getElementById("genBtn");
+      btn.disabled = true;
+      btn.innerText = "⏳ Traitement...";
+      document.getElementById("genPlaceholder").style.display = "none";
+      document.getElementById("genResult").style.display = "none";
+      document.getElementById("genLoading").style.display = "block";
+      let progress = 0;
+      const interval = setInterval(() => { progress = Math.min(progress + 5, 90); document.getElementById("genProgress").style.width = progress + "%"; }, 400);
+      try {
+        let resultUrl = null;
+        if (currentMode === "txt2img") {
+          let prompt = document.getElementById("genPrompt").value.trim();
+          if (!prompt) throw new Error("Entrez un prompt");
+          const neg = document.getElementById("genNeg")?.value || "";
+          const width = document.getElementById("genWidth").value;
+          const height = document.getElementById("genHeight").value;
+          const steps = document.getElementById("stepsSlider").value;
+          const cfg = document.getElementById("cfgSlider").value;
+          const style = document.getElementById("stylePreset").value;
+          const translated = await translateToEnglish(prompt);
+          showToast(`Traduction: ${translated.substring(0, 50)}...`);
+          resultUrl = await callCloudflareTxt2img(translated, neg, width, height, steps, cfg, style);
+        } 
+        else if (currentMode === "img2img") {
+          if (!img2imgBase64) throw new Error("Uploadez une image");
+          let prompt = document.getElementById("img2imgPrompt").value.trim();
+          if (!prompt) prompt = "Transforme cette image en une œuvre créative";
+          const translated = await translateToEnglish(prompt);
+          resultUrl = await callHuggingFaceImg2img(img2imgBase64, translated);
+        }
+        else if (currentMode === "upscale") {
+          if (!upscaleBase64) throw new Error("Uploadez une image");
+          resultUrl = await callHuggingFaceUpscale(upscaleBase64);
+        }
+        else if (currentMode === "removebg") {
+          if (!removebgBase64) throw new Error("Uploadez une image");
+          resultUrl = await callHuggingFaceRemoveBg(removebgBase64);
+        }
+        else if (currentMode === "variation") {
+          if (!variationBase64) throw new Error("Uploadez une image");
+          let prompt = document.getElementById("variationPrompt").value.trim();
+          if (!prompt) prompt = "Variation artistique";
+          resultUrl = await callVariation(variationBase64, prompt);
+        }
+        clearInterval(interval);
+        document.getElementById("genProgress").style.width = "100%";
+        setTimeout(() => {
+          document.getElementById("genLoading").style.display = "none";
+          const resultDiv = document.getElementById("genResult");
+          resultDiv.style.display = "block";
+          resultDiv.innerHTML = `
+            <div class="max-w-md mx-auto">
+              <img src="${resultUrl}" class="w-full rounded-xl shadow-2xl" />
+              <div class="flex gap-3 justify-center mt-4">
+                <a href="${resultUrl}" download="kalo-${currentMode}.png" class="px-4 py-2 bg-purple-600 rounded-lg text-white text-sm">Télécharger</a>
+                <button onclick="navigator.clipboard.writeText('${resultUrl}');showToast('URL copiée')" class="px-4 py-2 bg-gray-700 rounded-lg text-white text-sm">Copier</button>
+              </div>
+              <p class="text-xs text-green-500 mt-2">✅ Généré avec succès (${currentMode})</p>
+            </div>
+          `;
+          showToast("✅ Image générée !");
+        }, 200);
+      } catch (err) {
+        clearInterval(interval);
+        showToast(`❌ Erreur: ${err.message}`);
+        document.getElementById("genLoading").style.display = "none";
+        document.getElementById("genPlaceholder").style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "✨ Générer";
+      }
+    };
+
+    // Sauvegarde identifiants Cloudflare
+    document.getElementById("saveCfCredentials").onclick = () => {
+      const newId = document.getElementById("cfAccountId").value.trim();
+      const newToken = document.getElementById("cfApiToken").value.trim();
+      if (newId && newToken) {
+        localStorage.setItem("cfAccountId", newId);
+        localStorage.setItem("cfApiToken", newToken);
+        cfAccountId = newId; cfApiToken = newToken;
+        showToast("✅ Identifiants Cloudflare enregistrés");
+      } else showToast("❌ Remplissez les deux champs");
+    };
+
+    // Écouteurs de mode
+    document.querySelectorAll(".mode-tab").forEach(btn => {
+      btn.onclick = () => switchMode(btn.dataset.mode);
+    });
+    switchMode("txt2img");
+
+    // Helper toast
+    function showToast(msg, dur=3000) {
+      const t = document.getElementById("toast");
+      t.innerText = msg; t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), dur);
+    }
+
+    // Thème clair/sombre
+    const body = document.getElementById("appBody");
+    const themeToggle = document.getElementById("themeToggle");
+    themeToggle.onclick = () => {
+      if (body.classList.contains("dark")) {
+        body.classList.remove("dark"); body.classList.add("light");
+        localStorage.setItem("theme", "light"); themeToggle.innerText = "☀️";
+      } else {
+        body.classList.remove("light"); body.classList.add("dark");
+        localStorage.setItem("theme", "dark"); themeToggle.innerText = "🌙";
+      }
+    };
+    if (localStorage.getItem("theme") === "light") {
+      body.classList.remove("dark"); body.classList.add("light");
+      themeToggle.innerText = "☀️";
+    }
+    lucide.createIcons();
+
+    // Ajout champ négatif pour txt2img (s'il manque)
+    if (!document.getElementById("genNeg")) {
+      const negDiv = document.createElement("div");
+      negDiv.className = "mt-3";
+      negDiv.innerHTML = '<label class="block text-sm font-medium mb-1">Prompt négatif</label><textarea id="genNeg" rows="2" class="w-full bg-white dark:bg-black/30 border border-purple-300 rounded-lg p-2 text-sm" placeholder="flou, basse qualité..."></textarea>';
+      document.getElementById("txt2imgPanel").appendChild(negDiv);
+    }
+  </script>
+</body>
+</html>
